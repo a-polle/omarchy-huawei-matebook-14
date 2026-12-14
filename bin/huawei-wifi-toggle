@@ -1,0 +1,8 @@
+#!/bin/bash
+# Toggle Wi-Fi from the F9 key and say what happened.
+if rfkill list wifi | grep -q 'Soft blocked: yes'; then
+  rfkill unblock wifi && msg="Wi-Fi on"
+else
+  rfkill block wifi && msg="Wi-Fi off"
+fi
+notify-send -t 1500 "${msg:-Wi-Fi toggle failed}" 2>/dev/null || true

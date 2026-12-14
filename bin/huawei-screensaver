@@ -1,0 +1,6 @@
+#!/bin/bash
+# Start the Omarchy screensaver from a key press (F10 icon).
+# The screensaver quits on any input, including the release of the key that
+# launched it, so wait until the key is up before showing it.
+sleep 0.6
+exec omarchy-launch-screensaver "$@"
