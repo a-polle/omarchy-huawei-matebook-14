@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Publish Huawei MateBook 14 (HKD-WXX) EC fan tachometers in hwmon layout.
+
+Linux does not expose fan*_input under /sys/class/hwmon on HKD-WXX. This
+service reads the embedded controller via ec_sys (read-only) and writes
+standard hwmon-style files under /run/huawei-fan/:
+
+    0x20        CPU temperature in degC -> temp1_input (millidegrees)
+    0xCC-0xCD   fan 1 RPM, big endian   -> fan1_input
+    0xCE-0xCF   fan 2 RPM, big endian   -> fan2_input
+
+ACPI skin thermal zones (SEN*) are published alongside as temp2..tempN.
+Short or implausible reads clear the fan files instead of publishing garbage.
+"""
+
+import glob
+import os
+import sys
+import time
+
+EC_IO = "/sys/kernel/debug/ec/ec0/io"
+THERMAL_ROOT = "/sys/class/thermal"
+OUT_DIR = "/run/huawei-fan"
+INTERVAL = 3.0
+MAX_PLAUSIBLE_RPM = 20000
+FIRST_ZONE_TEMP_INDEX = 2
+EC_FILES = ("fan1_input", "fan2_input", "temp1_input")
+
+
+def write(name, value):
+    path = os.path.join(OUT_DIR, name)
+    tmp = f"{path}.new"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(f"{value}\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def clear(names):
+    for name in names:
+        try:
+            os.unlink(os.path.join(OUT_DIR, name))
+        except FileNotFoundError:
+            pass
+
+
+def read_int(path):
+    with open(path, "r", encoding="utf-8") as fh:
+        return int(fh.read().strip())
+
+
+def find_crit_millicelsius(zone):
+    for ttype_path in sorted(glob.glob(os.path.join(zone, "trip_point_*_type"))):
+        try:
+            with open(ttype_path, "r", encoding="utf-8") as fh:
+                if fh.read().strip() == "critical":
+                    return read_int(ttype_path.replace("_type", "_temp"))
+        except OSError:
+            continue
+    return None
+
+
+def discover_zones():
+    named = []
+    for zone in glob.glob(os.path.join(THERMAL_ROOT, "thermal_zone*")):
+        try:
+            with open(os.path.join(zone, "type"), "r", encoding="utf-8") as fh:
+                zone_type = fh.read().strip()
+        except OSError:
+            continue
+        if zone_type.startswith("SEN"):
+            named.append((zone_type, zone))
+    found = []
+    for offset, (zone_type, zone) in enumerate(sorted(named)):
+        found.append((
+            FIRST_ZONE_TEMP_INDEX + offset,
+            zone_type,
+            os.path.join(zone, "temp"),
+            find_crit_millicelsius(zone),
+        ))
+    return found
+
+
+def main():
+    os.makedirs(OUT_DIR, exist_ok=True)
+    os.chmod(OUT_DIR, 0o755)
+    write("name", "huaweiec")
+    write("fan1_label", "CPU")
+    write("fan2_label", "SYS")
+
+    zones = discover_zones()
+    zone_files = []
+    for index, label, _temp_path, crit in zones:
+        write(f"temp{index}_label", label)
+        if crit is not None:
+            write(f"temp{index}_crit", crit)
+        zone_files.append(f"temp{index}_input")
+
+    while True:
+        try:
+            with open(EC_IO, "rb") as fh:
+                block = fh.read(256)
+            if len(block) < 256:
+                raise OSError("short EC read")
+
+            fan1 = int.from_bytes(block[0xCC:0xCE], "big")
+            fan2 = int.from_bytes(block[0xCE:0xD0], "big")
+            temp = block[0x20]
+
+            if fan1 > MAX_PLAUSIBLE_RPM or fan2 > MAX_PLAUSIBLE_RPM:
+                raise ValueError(f"implausible rpm {fan1}/{fan2}")
+
+            write("fan1_input", fan1)
+            write("fan2_input", fan2)
+            write("temp1_input", temp * 1000)
+        except Exception as exc:
+            print(f"huawei-fan-export: {exc}", file=sys.stderr, flush=True)
+            clear(EC_FILES)
+
+        try:
+            for index, _label, temp_path, _crit in zones:
+                write(f"temp{index}_input", read_int(temp_path))
+        except Exception as exc:
+            print(f"huawei-fan-export: thermal zones: {exc}", file=sys.stderr, flush=True)
+            clear(zone_files)
+
+        time.sleep(INTERVAL)
+
+
+if __name__ == "__main__":
+    main()

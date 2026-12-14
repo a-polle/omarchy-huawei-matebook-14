@@ -1,0 +1,13 @@
+[Unit]
+Description=Export Huawei MateBook 14 EC fan tachometers in hwmon layout
+After=systemd-modules-load.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/modprobe ec_sys
+ExecStart=/usr/local/bin/huawei-fan-export
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

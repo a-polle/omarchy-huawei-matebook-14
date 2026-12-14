@@ -1,0 +1,43 @@
+#!/bin/bash
+# Brightness keys for Huawei MateBook 14: allow dimming to a true black 0% and
+# recovering back up. Steps are 1% at or below 5%, 5% above. External monitors
+# delegate to Omarchy's default handler.
+set -euo pipefail
+
+dir=${1:-}
+[[ $dir == up || $dir == down ]] || { echo "Usage: huawei-brightness up|down" >&2; exit 2; }
+
+dev=intel_backlight
+sys=/sys/class/backlight/$dev
+mon=$(omarchy-hyprland-monitor-focused 2>/dev/null || true)
+if [[ -n $mon && ! $mon =~ ^(eDP|LVDS|DSI)- ]]; then
+  if [[ $dir == up ]]; then
+    exec omarchy-brightness-display +5%
+  else
+    exec omarchy-brightness-display 5%-
+  fi
+fi
+
+exec {fd}>"${XDG_RUNTIME_DIR:-/tmp}/huawei-brightness.lock"
+flock -w 1 "$fd" || exit 0
+
+max=$(<"$sys/max_brightness")
+raw=$(<"$sys/brightness")
+cur=$(( (raw * 100 + max / 2) / max ))
+
+if [[ $dir == up ]]; then
+  if (( cur < 5 )); then t=$((cur + 1)); else t=$((cur + 5)); fi
+  (( t > 100 )) && t=100
+else
+  if (( cur <= 5 )); then t=$((cur - 1)); else t=$((cur - 5)); fi
+  (( t < 0 )) && t=0
+fi
+
+if (( t == 0 )); then
+  new=0
+else
+  new=$(( (t * max + 50) / 100 ))
+fi
+
+brightnessctl -d "$dev" -q set "$new" 2>/dev/null || exit 1
+omarchy-osd -i brightness -p "$t" >/dev/null 2>&1 || true

@@ -1,38 +1,47 @@
 # Omarchy on the Huawei MateBook 14 (HKD-WXX)
 
-Function-row keys for the Huawei MateBook 14 under [Omarchy](https://omarchy.org). Out of the box, three icons on this laptop do nothing useful or do something harmful, and there is no Print key.
+Modular post-install fixes for the Huawei MateBook 14 (`HKD-WXX`) running [Omarchy](https://omarchy.org). Wi-Fi (`iwlwifi`), Bluetooth, Iris Xe graphics, touchpad and backlight work out of the box on Omarchy 4.6.1; this kit covers the remaining hardware quirks.
 
-**Tested on one machine:** Huawei HKD-WXX (board HKD-WXX-PCB, BIOS 1.20), i7-11370H, Omarchy 4.6.1, keyd 2.6.0. Other Huawei models send different scancodes, so the installer refuses to run elsewhere unless you pass `--force`. Reports from other models are welcome.
+**Tested on one machine:** Huawei HKD-WXX (board `HKD-WXX-PCB`, BIOS `1.20`), Core i7-11370H, Iris Xe, Omarchy 4.6.1, kernel `7.3.6-17-omarchy`, keyd 2.6.0. The installer refuses to run on other models unless you pass `--force`.
 
-| Key | What the firmware sends | Result after setup |
+## Components
+
+| Component | In `--recommended` | What it fixes |
 | --- | --- | --- |
-| F3, "scale" key | `sysrq` (via keyd) | Print, so Omarchy's screenshot shortcuts work |
-| F8 projection icon | Super+P | Omarchy display panel |
-| F9 Wi-Fi icon | `KEY_WLAN` | Renamed to `F19`; toggles Wi-Fi (stock behaviour switches Wi-Fi off by itself) |
-| F10 media icon | `XF86Tools` | Starts the screensaver |
-
-keyd only matches the internal keyboard (`0001:0001`) and the Huawei WMI hotkeys device (`0000:0000`). External keyboards are not touched.
+| `keys` | Yes | Function-row keys via `keyd` + Hyprland: F3/scale → Print, F8 → Display panel, F9 (`KEY_WLAN` → `F19`) → Wi-Fi toggle, F10 (`XF86Tools`) → screensaver. Scoped to internal keyboard (`0001:0001`) and Huawei WMI (`0000:0000`) |
+| `audio` | Yes | Event-driven 3.5mm headphone/speaker routing (`alsactl monitor` + `hda-verb`) for the coupled codec widgets `0x16`/`0x17` on `/dev/snd/hwC0D0` |
+| `fingerprint` | Yes | Udev rule allowing the unsupported Goodix `27c6:5125` fingerprint reader to autosuspend instead of staying powered continuously |
+| `fans` | Opt-in | Read-only `ec_sys` exporter publishing both EC fan tachometers (`fan1_input`, `fan2_input`, `temp1_input`) and ACPI `SEN*` zones under `/run/huawei-fan/` |
+| `brightness` | Opt-in | Brightness keys (`intel_backlight`) that dim all the way to raw `0` (screen off) and step back up cleanly (`1%` steps ≤ 5%, `5%` above) |
 
 ## Install
 
 Review the scripts first, then run as your regular user.
 
 ```bash
-omarchy pkg add keyd        # if not installed
-./setup.sh --check          # read-only
-./setup.sh --dry-run        # shows what would change
-./setup.sh --install
+omarchy pkg add keyd alsa-tools alsa-utils   # if not installed
+./setup.sh --check                           # read-only
+./setup.sh --dry-run --recommended           # preview keys, audio, fingerprint
+./setup.sh --recommended
 ./setup.sh --verify
 ```
 
-It writes `/etc/keyd/huawei-matebook.conf` (checked with `keyd check` before reload, rolled back on error), two helpers in `~/.local/bin`, and a marked block at the end of `~/.config/hypr/bindings.lua`. Existing files are backed up as `*.bak.<timestamp>`.
+To add opt-in components (or install only specific ones):
 
-If another file in `/etc/keyd` already matches `*` or these devices, keyd uses the first match. Remove the overlap first.
+```bash
+./setup.sh --dry-run fans brightness
+./setup.sh --install fans brightness
+```
+
+`setup.sh` validates `/etc/keyd/huawei-matebook.conf` with `keyd check` before restarting `keyd` via `systemctl restart keyd` (rolling back on error), backs up edited files as `*.bak.<timestamp>`, and keeps Hyprland binds in marked blocks in `~/.config/hypr/bindings.lua`.
+
+If another file in `/etc/keyd` already matches `*` or `0001:0001` / `0000:0000`, keyd uses the first match. Remove the overlap first.
 
 ## Undo
 
 ```bash
-./setup.sh --uninstall
+./setup.sh --uninstall              # removes all installed kit components
+./setup.sh --uninstall fans         # or remove one component
 ```
 
 ## Tests
@@ -41,10 +50,10 @@ If another file in `/etc/keyd` already matches `*` or these devices, keyd uses t
 bash tests/test_setup.sh
 ```
 
-The tests run the installer against a simulated machine in a temp directory. They don't need root, keyd or Hyprland, and they don't press keys. The key behaviour itself was checked by hand on the tested laptop.
+The tests run `setup.sh` against a simulated machine in a temp directory (no root, keyd, systemd or Hyprland required). Hardware behavior itself was verified on the tested HKD-WXX.
 
 ## Not covered
 
-Fn-lock, keyboard backlight, fan control and the microphone-mute LED are not handled here.
+Fn-lock, keyboard backlight, fan speed control and the microphone-mute LED are not handled here.
 
 License: MIT.

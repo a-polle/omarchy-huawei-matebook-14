@@ -1,0 +1,11 @@
+[Unit]
+Description=Huawei MateBook 14 headphone jack routing monitor
+
+[Service]
+ExecStart=/usr/local/bin/huawei-soundcard-headphones-monitor.sh
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target
