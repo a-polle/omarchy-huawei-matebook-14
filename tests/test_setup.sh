@@ -32,10 +32,15 @@ fail() { echo "FAIL: $*"; exit 1; }
 grep -q '^0001:0001' "$T/keyd/huawei-matebook.conf" || fail "ids not scoped"
 ! grep -qx '\*' "$T/keyd/huawei-matebook.conf" || fail "wildcard id present"
 
-# Opt-in fans + brightness
+# Opt-in fans + brightness (Rust build when cargo is available, plus Python fallback check)
 "$S" --install fans brightness >/dev/null
 "$S" --verify fans brightness >/dev/null || fail "verify after opt-in install"
 [ -x "$T/sysbin/huawei-fan-export" ] && [ -f "$T/systemd/huawei-fan-export.service" ] || fail "fans missing"
+if command -v cargo >/dev/null 2>&1; then
+  file "$T/sysbin/huawei-fan-export" | grep -q ELF || fail "expected compiled Rust binary for fans"
+fi
+HUAWEI_NO_CARGO=1 "$S" --install fans >/dev/null
+head -n 1 "$T/sysbin/huawei-fan-export" | grep -q python3 || fail "expected Python fallback when HUAWEI_NO_CARGO=1"
 if ! [ -x "$T/bin/huawei-brightness" ] || ! grep -qF -- "-- BEGIN huawei-matebook-14-brightness" "$T/hypr/bindings.lua"; then fail "brightness missing"; fi
 
 # Selective uninstall leaves other components intact

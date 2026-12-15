@@ -11,7 +11,7 @@ Modular post-install fixes for the Huawei MateBook 14 (`HKD-WXX`) running [Omarc
 | `keys` | Yes | Function-row keys via `keyd` + Hyprland: F3/scale → Print, F8 → Display panel, F9 (`KEY_WLAN` → `F19`) → Wi-Fi toggle, F10 (`XF86Tools`) → screensaver. Scoped to internal keyboard (`0001:0001`) and Huawei WMI (`0000:0000`) |
 | `audio` | Yes | Event-driven 3.5mm headphone/speaker routing (`alsactl monitor` + `hda-verb`) for the coupled codec widgets `0x16`/`0x17` on `/dev/snd/hwC0D0` |
 | `fingerprint` | Yes | Udev rule allowing the unsupported Goodix `27c6:5125` fingerprint reader to autosuspend instead of staying powered continuously |
-| `fans` | Opt-in | Read-only `ec_sys` exporter publishing both EC fan tachometers (`fan1_input`, `fan2_input`, `temp1_input`) and ACPI `SEN*` zones under `/run/huawei-fan/` |
+| `fans` | Opt-in | Read-only `ec_sys` exporter (zero-dependency Rust binary when `cargo` is installed, with a Python fallback) using 5-byte `pread` reads to publish EC fan tachometers (`fan1_input`, `fan2_input`, `temp1_input`) and ACPI `SEN*` zones under `/run/huawei-fan/` |
 | `brightness` | Opt-in | Brightness keys (`intel_backlight`) that dim all the way to raw `0` (screen off) and step back up cleanly (`1%` steps ≤ 5%, `5%` above) |
 
 ## Install
@@ -48,6 +48,7 @@ If another file in `/etc/keyd` already matches `*` or `0001:0001` / `0000:0000`,
 
 ```bash
 bash tests/test_setup.sh
+cargo test --manifest-path rust/huawei-fan-export/Cargo.toml
 ```
 
 The tests run `setup.sh` against a simulated machine in a temp directory (no root, keyd, systemd or Hyprland required). Hardware behavior itself was verified on the tested HKD-WXX.

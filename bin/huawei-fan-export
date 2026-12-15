@@ -99,13 +99,15 @@ def main():
     while True:
         try:
             with open(EC_IO, "rb") as fh:
-                block = fh.read(256)
-            if len(block) < 256:
+                fd = fh.fileno()
+                temp_bytes = os.pread(fd, 1, 0x20)
+                fan_bytes = os.pread(fd, 4, 0xCC)
+            if len(temp_bytes) < 1 or len(fan_bytes) < 4:
                 raise OSError("short EC read")
 
-            fan1 = int.from_bytes(block[0xCC:0xCE], "big")
-            fan2 = int.from_bytes(block[0xCE:0xD0], "big")
-            temp = block[0x20]
+            fan1 = int.from_bytes(fan_bytes[0:2], "big")
+            fan2 = int.from_bytes(fan_bytes[2:4], "big")
+            temp = temp_bytes[0]
 
             if fan1 > MAX_PLAUSIBLE_RPM or fan2 > MAX_PLAUSIBLE_RPM:
                 raise ValueError(f"implausible rpm {fan1}/{fan2}")

@@ -1,0 +1,12 @@
+[package]
+name = "huawei-fan-export"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Publish Huawei MateBook 14 (HKD-WXX) EC fan tachometers and ACPI SEN* zones in hwmon layout"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

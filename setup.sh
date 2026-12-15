@@ -26,6 +26,8 @@ AUDIO_SCRIPT="$SYS_BIN_DIR/huawei-soundcard-headphones-monitor.sh"
 AUDIO_UNIT="$SYSTEMD_DIR/huawei-soundcard-headphones-monitor.service"
 FAN_SCRIPT="$SYS_BIN_DIR/huawei-fan-export"
 FAN_UNIT="$SYSTEMD_DIR/huawei-fan-export.service"
+FAN_RUST_MANIFEST="$HERE/rust/huawei-fan-export/Cargo.toml"
+FAN_RUST_BIN="$HERE/rust/huawei-fan-export/target/release/huawei-fan-export"
 FP_RULE="$UDEV_DIR/50-fingerprint-autosuspend.rules"
 
 RECOMMENDED=(keys audio fingerprint)
@@ -200,12 +202,18 @@ install_fingerprint() {
 }
 
 install_fans() {
+  local fan_src="$HERE/bin/huawei-fan-export"
+  if [[ -z ${HUAWEI_NO_CARGO:-} && -f $FAN_RUST_MANIFEST ]] && command -v cargo >/dev/null 2>&1; then
+    run cargo build --release --manifest-path "$FAN_RUST_MANIFEST"
+    fan_src="$FAN_RUST_BIN"
+  fi
   srun mkdir -p "$SYS_BIN_DIR" "$SYSTEMD_DIR"
-  srun install -m 755 "$HERE/bin/huawei-fan-export" "$FAN_SCRIPT"
+  srun install -m 755 "$fan_src" "$FAN_SCRIPT"
   srun install -m 644 "$HERE/configs/huawei-fan-export.service" "$FAN_UNIT"
   if [[ -z $NO_RELOAD ]]; then
     srun systemctl daemon-reload
-    srun systemctl enable --now huawei-fan-export.service
+    srun systemctl enable huawei-fan-export.service
+    srun systemctl restart huawei-fan-export.service
   fi
 }
 
