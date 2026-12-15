@@ -24,6 +24,8 @@ KEYD_FILE="$KEYD_DIR/huawei-matebook.conf"
 BINDINGS="$HYPR_DIR/bindings.lua"
 AUDIO_SCRIPT="$SYS_BIN_DIR/huawei-soundcard-headphones-monitor.sh"
 AUDIO_UNIT="$SYSTEMD_DIR/huawei-soundcard-headphones-monitor.service"
+AUDIO_RUST_MANIFEST="$HERE/rust/huawei-headphones-monitor/Cargo.toml"
+AUDIO_RUST_BIN="$HERE/rust/huawei-headphones-monitor/target/release/huawei-headphones-monitor"
 FAN_SCRIPT="$SYS_BIN_DIR/huawei-fan-export"
 FAN_UNIT="$SYSTEMD_DIR/huawei-fan-export.service"
 FAN_RUST_MANIFEST="$HERE/rust/huawei-fan-export/Cargo.toml"
@@ -183,12 +185,20 @@ install_keys() {
 }
 
 install_audio() {
+  local audio_src="$HERE/bin/huawei-soundcard-headphones-monitor.sh"
+  if [[ -z ${HUAWEI_NO_CARGO:-} && -f $AUDIO_RUST_MANIFEST ]] &&
+    command -v cargo >/dev/null 2>&1 &&
+    pkg-config --exists alsa 2>/dev/null; then
+    run cargo build --release --manifest-path "$AUDIO_RUST_MANIFEST"
+    audio_src="$AUDIO_RUST_BIN"
+  fi
   srun mkdir -p "$SYS_BIN_DIR" "$SYSTEMD_DIR"
-  srun install -m 755 "$HERE/bin/huawei-soundcard-headphones-monitor.sh" "$AUDIO_SCRIPT"
+  srun install -m 755 "$audio_src" "$AUDIO_SCRIPT"
   srun install -m 644 "$HERE/configs/huawei-soundcard-headphones-monitor.service" "$AUDIO_UNIT"
   if [[ -z $NO_RELOAD ]]; then
     srun systemctl daemon-reload
-    srun systemctl enable --now huawei-soundcard-headphones-monitor.service
+    srun systemctl enable huawei-soundcard-headphones-monitor.service
+    srun systemctl restart huawei-soundcard-headphones-monitor.service
   fi
 }
 

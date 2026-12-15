@@ -1,3 +1,4 @@
 *.bak*
 /tmp/
 /rust/huawei-fan-export/target/
+/rust/huawei-headphones-monitor/target/
