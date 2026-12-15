@@ -7,7 +7,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::process::Command;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -15,9 +14,6 @@ use alsa::ctl::Ctl;
 use alsa::mixer::{Mixer, SelemChannelId, SelemId};
 use alsa::PollDescriptors;
 
-const HWDEV: &str = "/dev/snd/hwC0D0";
-const SINK: &str =
-    "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__hw_sofhdadsp__sink";
 const POLL_CEILING_MS: libc::c_int = 5000;
 
 // Linux UAPI: _IOWR('H', 0x11, struct hda_verb_ioctl) where size = 8 bytes.
@@ -36,8 +32,8 @@ enum JackState {
 }
 
 fn encode_hda_verb(nid: u32, verb_id: u32, param: u32) -> u32 {
-    // 12-bit verb encoding (0x700..0xFFF): nid[27:20] | verb[19:8] | param[7:0]
-    ((nid & 0xFF) << 20) | ((verb_id & 0xFFF) << 8) | (param & 0xFF)
+    // The hwdep ioctl takes Linux HDA_VERB fields. The kernel packs the wire command.
+    (nid << 24) | (verb_id << 8) | param
 }
 
 fn send_verb(hw: &File, nid: u32, verb_id: u32, param: u32) -> io::Result<u32> {
@@ -53,94 +49,29 @@ fn send_verb(hw: &File, nid: u32, verb_id: u32, param: u32) -> io::Result<u32> {
     }
 }
 
-fn move_output_to_speaker(hw: &File) {
-    let _ = send_verb(hw, 0x16, 0x701, 0x0001);
-}
-
-fn move_output_to_headphones(hw: &File) {
-    let _ = send_verb(hw, 0x16, 0x701, 0x0000);
-}
-
-fn find_audio_user() -> Option<(u32, String)> {
-    let entries = fs::read_dir("/proc").ok()?;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(pid_str) = name.to_str() else {
-            continue;
-        };
-        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
-            continue;
+// WirePlumber selects the active port and sink. Only route the laptop codec here.
+fn route(
+    state: JackState,
+    changed: bool,
+    mut write: impl FnMut(u32, u32, u32) -> io::Result<()>,
+) -> io::Result<()> {
+    // The shared selector needs to be reasserted after a codec power cycle.
+    write(0x16, 0x701, u32::from(state == JackState::Speaker))?;
+    if !changed {
+        return Ok(());
+    }
+    match state {
+        JackState::Speaker => {
+            write(0x17, 0x70c, 2)?;
+            write(1, 0x715, 2)
         }
-        let Ok(comm) = fs::read_to_string(entry.path().join("comm")) else {
-            continue;
-        };
-        let comm = comm.trim();
-        if comm != "pulseaudio" && comm != "pipewire-pulse" {
-            continue;
-        }
-        let Ok(status) = fs::read_to_string(entry.path().join("status")) else {
-            continue;
-        };
-        for line in status.lines() {
-            if let Some(rest) = line.strip_prefix("Uid:") {
-                if let Some(uid) = rest.split_whitespace().next().and_then(|s| s.parse::<u32>().ok()) {
-                    if let Some(user) = uid_to_username(uid) {
-                        return Some((uid, user));
-                    }
-                }
-            }
+        JackState::Headphones => {
+            write(0x17, 0x70c, 0)?;
+            write(1, 0x717, 2)?;
+            write(1, 0x716, 2)?;
+            write(1, 0x715, 0)
         }
     }
-    None
-}
-
-fn uid_to_username(uid: u32) -> Option<String> {
-    let passwd = fs::read_to_string("/etc/passwd").ok()?;
-    for line in passwd.lines() {
-        let mut parts = line.split(':');
-        let user = parts.next()?;
-        let _pw = parts.next()?;
-        let id = parts.next()?.parse::<u32>().ok()?;
-        if id == uid {
-            return Some(user.to_string());
-        }
-    }
-    None
-}
-
-fn set_pulse_port(port: &str) {
-    let Some((uid, user)) = find_audio_user() else {
-        return;
-    };
-    let _ = Command::new("runuser")
-        .args([
-            "-u",
-            &user,
-            "--",
-            "env",
-            &format!("XDG_RUNTIME_DIR=/run/user/{uid}"),
-            "pactl",
-            "set-sink-port",
-            SINK,
-            port,
-        ])
-        .output();
-}
-
-fn switch_to_speaker(hw: &File) {
-    move_output_to_speaker(hw);
-    let _ = send_verb(hw, 0x17, 0x70C, 0x0002); // enable speaker
-    let _ = send_verb(hw, 0x01, 0x715, 0x0002); // disable headphones
-    set_pulse_port("[Out] Speaker");
-}
-
-fn switch_to_headphones(hw: &File) {
-    move_output_to_headphones(hw);
-    let _ = send_verb(hw, 0x17, 0x70C, 0x0000); // disable speaker
-    let _ = send_verb(hw, 0x01, 0x717, 0x0002); // pin output mode
-    let _ = send_verb(hw, 0x01, 0x716, 0x0002); // pin enable
-    let _ = send_verb(hw, 0x01, 0x715, 0x0000); // clear pin value
-    set_pulse_port("[Out] Headphones");
 }
 
 fn parse_card_index(cards_text: &str) -> Option<u32> {
@@ -202,6 +133,13 @@ fn main() {
         std::process::exit(1);
     };
     let card_name = format!("hw:{card_index}");
+    let hwdev = format!("/dev/snd/hwC{card_index}D0");
+    let codec = fs::read_to_string(format!("/proc/asound/card{card_index}/codec#0"))
+        .expect("cannot identify internal codec");
+    if !codec.lines().any(|line| line == "Vendor Id: 0x14f11f86") {
+        eprintln!("unsupported codec on {hwdev}, leaving routing unchanged");
+        return;
+    }
 
     let ctl = match Ctl::new(&card_name, true) {
         Ok(c) => {
@@ -215,14 +153,15 @@ fn main() {
     };
 
     let mut hw_handle: Option<File> = None;
+    let mut failed = false;
     let mut old_state: Option<JackState> = None;
 
     loop {
         if hw_handle.is_none() {
-            match OpenOptions::new().read(true).write(true).open(HWDEV) {
+            match OpenOptions::new().read(true).write(true).open(&hwdev) {
                 Ok(f) => hw_handle = Some(f),
                 Err(err) => {
-                    eprintln!("huawei-headphones-monitor: cannot open {HWDEV}: {err}");
+                    eprintln!("huawei-headphones-monitor: cannot open {hwdev}: {err}");
                     sleep(Duration::from_secs(2));
                     continue;
                 }
@@ -231,21 +170,22 @@ fn main() {
         let hw = hw_handle.as_ref().unwrap();
 
         if let Some(state) = headphone_state(&card_name) {
-            match state {
-                JackState::Speaker => move_output_to_speaker(hw),
-                JackState::Headphones => move_output_to_headphones(hw),
-            }
-            if old_state != Some(state) {
-                match state {
-                    JackState::Speaker => {
-                        switch_to_speaker(hw);
-                        println!("Headphones disconnected");
-                    }
-                    JackState::Headphones => {
-                        switch_to_headphones(hw);
-                        println!("Headphones connected");
-                    }
+            let changed = old_state != Some(state);
+            if let Err(err) = route(state, changed, |nid, verb, value| {
+                send_verb(hw, nid, verb, value).map(|_| ())
+            }) {
+                if !failed {
+                    eprintln!("routing {state:?} failed on {hwdev}: {err}");
                 }
+                failed = true;
+                hw_handle = None;
+                old_state = None;
+                sleep(Duration::from_millis(POLL_CEILING_MS as u64));
+                continue;
+            }
+            failed = false;
+            if changed {
+                println!("Output routed to {state:?}");
                 old_state = Some(state);
             }
         }
@@ -263,12 +203,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encodes_hda_verbs_matching_hda_verb_cli() {
-        assert_eq!(encode_hda_verb(0x16, 0x701, 0x0001), 0x0167_0101);
-        assert_eq!(encode_hda_verb(0x16, 0x701, 0x0000), 0x0167_0100);
-        assert_eq!(encode_hda_verb(0x17, 0x70C, 0x0002), 0x0177_0C02);
-        assert_eq!(encode_hda_verb(0x01, 0x715, 0x0002), 0x0017_1502);
-        assert_eq!(encode_hda_verb(0x01, 0x717, 0x0002), 0x0017_1702);
+    fn encodes_hwdep_ioctl_words() {
+        // Values from Linux include/sound/hda_hwdep.h, HDA_VERB.
+        assert_eq!(std::mem::size_of::<HdaVerbIoctl>(), 8);
+        assert_eq!(encode_hda_verb(0x01, 0x716, 2), 0x0107_1602);
+        assert_eq!(encode_hda_verb(0x16, 0x701, 0x0001), 0x1607_0101);
+        assert_eq!(encode_hda_verb(0x16, 0x701, 0x0000), 0x1607_0100);
+        assert_eq!(encode_hda_verb(0x17, 0x70C, 0x0002), 0x1707_0C02);
+        assert_eq!(encode_hda_verb(0x01, 0x715, 0x0002), 0x0107_1502);
+        assert_eq!(encode_hda_verb(0x01, 0x717, 0x0002), 0x0107_1702);
+    }
+
+    #[test]
+    fn applies_route_once_and_propagates_failures() {
+        for (state, expected) in [
+            (JackState::Speaker, vec![0x16070101, 0x17070c02, 0x01071502]),
+            (
+                JackState::Headphones,
+                vec![0x16070100, 0x17070c00, 0x01071702, 0x01071602, 0x01071500],
+            ),
+        ] {
+            for changed in [true, false] {
+                let mut writes = vec![];
+                route(state, changed, |n, v, p| {
+                    writes.push(encode_hda_verb(n, v, p));
+                    Ok(())
+                })
+                .unwrap();
+                assert_eq!(
+                    writes,
+                    if changed {
+                        &expected[..]
+                    } else {
+                        &expected[..1]
+                    }
+                );
+            }
+            let mut attempts = 0;
+            assert!(route(state, true, |_, _, _| {
+                attempts += 1;
+                Err(io::Error::other("unavailable"))
+            })
+            .is_err());
+            assert_eq!(attempts, 1);
+        }
     }
 
     #[test]

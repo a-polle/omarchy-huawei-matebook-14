@@ -3,7 +3,8 @@ Description=Huawei MateBook 14 headphone jack routing monitor
 
 [Service]
 ExecStart=/usr/local/bin/huawei-soundcard-headphones-monitor.sh
-Restart=always
+# The monitor exits successfully when the codec is unsupported.
+Restart=on-failure
 RestartSec=5
 User=root
 

@@ -9,7 +9,7 @@ Modular post-install fixes for the Huawei MateBook 14 (`HKD-WXX`) running [Omarc
 | Component | In `--recommended` | What it fixes |
 | --- | --- | --- |
 | `keys` | Yes | Function-row keys via `keyd` + Hyprland: F3/scale → Print, F8 → Display panel, F9 (`KEY_WLAN` → `F19`) → Wi-Fi toggle, F10 (`XF86Tools`) → screensaver. Scoped to internal keyboard (`0001:0001`) and Huawei WMI (`0000:0000`) |
-| `audio` | Yes | Event-driven 3.5mm headphone/speaker routing (Rust `alsa` + direct `HDA_IOCTL_VERB_WRITE` binary when `cargo` and `alsa-lib` are installed, with a Bash `alsactl monitor` + `hda-verb` fallback) for the coupled codec widgets `0x16`/`0x17` on `/dev/snd/hwC0D0` |
+| `audio` | Yes | 3.5 mm jack routing. With `cargo` and `alsa-lib`, the Rust monitor locates the `sof-hda-dsp` card, checks for codec `0x14f11f86` and routes its coupled widgets via `HDA_IOCTL_VERB_WRITE`. WirePlumber selects the desktop output. Other codecs are left alone. The Bash fallback uses `alsactl monitor` and `hda-verb` on card 0. |
 | `fingerprint` | Yes | Udev rule allowing the unsupported Goodix `27c6:5125` fingerprint reader to autosuspend instead of staying powered continuously |
 | `fans` | Opt-in | Read-only `ec_sys` exporter (zero-dependency Rust binary when `cargo` is installed, with a Python fallback) using 5-byte `pread` reads to publish EC fan tachometers (`fan1_input`, `fan2_input`, `temp1_input`) and ACPI `SEN*` zones under `/run/huawei-fan/` |
 | `brightness` | Opt-in | Brightness keys (`intel_backlight`) that dim all the way to raw `0` (screen off) and step back up cleanly (`1%` steps ≤ 5%, `5%` above) |
